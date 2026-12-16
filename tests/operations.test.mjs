@@ -20,6 +20,9 @@ test('copiar semana reinicia tareas y no duplica clases existentes', () => {
   assert.equal(duplicateWeek([sample, ...copied], '2026-12-16', '2026-12-23', () => 'other').length, 0)
   assert.equal(duplicateWeek([sample, { ...copied[0], id: 'occupied', start: '09:00', end: '11:00', subject: 'Otra clase' }], '2026-12-16', '2026-12-23', () => 'other').length, 0)
   assert.equal(duplicateWeek([sample], '2026-12-16', '2026-12-16', () => 'other').length, 0)
+  const makeup = { ...sample, id: 'makeup', kind: 'makeup', relatedId: 'a', start: '11:00', end: '12:00' }
+  const event = { ...sample, id: 'event', kind: 'event', relatedId: '', start: '13:00', end: '14:00' }
+  assert.equal(duplicateWeek([sample, makeup, event], '2026-12-16', '2026-12-23', () => 'new').length, 1)
 })
 
 test('los cruces de salón respetan límites de horario y edición', () => {
@@ -29,7 +32,14 @@ test('los cruces de salón respetan límites de horario y edición', () => {
 })
 
 test('solo se restauran respaldos con esquema válido y referencias existentes', () => {
-  assert.equal(parseBackup({ version: 1, sessions: [sample], incidents: [] })?.sessions[0].subject, 'Estadística I')
+  const legacy = parseBackup({ version: 1, sessions: [sample], incidents: [] })
+  assert.equal(legacy?.sessions[0].subject, 'Estadística I')
+  assert.equal(legacy?.sessions[0].kind, 'class')
+  assert.deepEqual(legacy?.tickets, [])
+  const event = { ...sample, id: 'event', kind: 'event', relatedId: '', professor: '' }
+  const ticket = { id: 'ticket', title: 'Revisar proyector', detail: '', dueDate: '2026-12-16', dueTime: '', priority: 'alta', resolved: false, sessionId: 'event' }
+  assert.equal(parseBackup({ version: 2, sessions: [event], incidents: [], tickets: [ticket] })?.tickets[0].title, 'Revisar proyector')
+  assert.equal(parseBackup({ version: 2, sessions: [event], incidents: [], tickets: [{ ...ticket, sessionId: 'missing' }] }), null)
   assert.equal(parseBackup({ version: 1, sessions: [{ ...sample, checks: { air: 'yes' } }], incidents: [] }), null)
   assert.equal(parseBackup({ version: 1, sessions: [sample], incidents: [{ id: 'x', date: sample.date, time: '09:00', detail: 'Problema', resolved: false, sessionId: 'missing' }] }), null)
   assert.equal(parseBackup({ version: 2, sessions: [], incidents: [] }), null)
