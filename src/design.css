@@ -178,3 +178,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .selected-class h3 { font-size: 18px; }.modal { box-shadow: 5px 5px 0 #0a22247c; }
 }
 @media (prefers-reduced-motion: reduce) { *, *:before, *:after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+
+/* Keep the daily route as the only dashboard panel; tasks live behind each row. */
+.dashboard-grid { grid-template-columns: minmax(0,1fr); }
+.session-row { width: 100%; cursor: pointer; }
+.session-row:focus-visible { outline: 2px solid var(--rust); outline-offset: -2px; }
+.prep-detail { padding: 20px 27px 24px; }
+.prep-meta { display: flex; flex-wrap: wrap; gap: 9px 20px; color: #596d60; font-size: 11px; }
+.prep-meta span, .prep-context { display: inline-flex; align-items: center; gap: 6px; }
+.prep-context { color: #687969; font-size: 11px; line-height: 1.5; margin: 12px 0 0; }
+.prep-detail-label { display: flex; justify-content: space-between; margin: 22px 0 10px; color: #314d41; font-size: 11px; }
+.prep-detail-label span { font-family: 'IBM Plex Mono',monospace; color: #8b775d; }
+.prep-detail .checklist { padding: 0; }
+.prep-detail .check-item { background: #faf8f0; border: 1px solid #e4e3d8; color: #31463d; border-radius: 3px; margin-bottom: 6px; }
+.prep-detail .check-item:hover, .prep-detail .check-item.checked { background: #eef1e5; border-color: #b9c8ad; }
+.prep-detail .check-icon { background: #e9ecdc; color: #56745f; }
+.prep-detail .check-copy strong { color: #31463d; }
+.prep-detail .check-box { border-color: #97aa97; }
+.prep-detail .checked .check-box { background: #648569; border-color: #648569; color: white; }
+.prep-detail-actions { border-top: 1px solid #e7e5d9; margin-top: 20px; padding-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+.prep-detail-actions button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid #d9ddcd; background: transparent; color: #496555; border-radius: 3px; font-size: 11px; font-weight: 700; }
+.prep-detail-actions button:hover { background: #eef1e5; }
