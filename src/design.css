@@ -194,3 +194,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 /* Plain headings replace the numbered and all-caps prelabels throughout the app. */
 .tip-card strong { display: block; }
+
+.pdf-section { border-top: 1px solid #e7e5d9; margin-top: 21px; padding-top: 1px; }
+.pdf-section .prep-detail-label { margin-top: 17px; }
+.pdf-row { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 9px 2px; border-bottom: 1px solid #e9e7dc; color: #5d7c67; }
+.pdf-row > span { min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 11px; font-weight: 600; color: #31463d; }
+.pdf-row small { display: block; font: 10px 'IBM Plex Mono',monospace; color: #829183; margin-top: 3px; }
+.pdf-row button { flex: none; display: grid; place-items: center; border: 0; background: transparent; color: #637b6c; padding: 7px; border-radius: 3px; }
+.pdf-row button:hover { background: #eef1e5; color: #a75038; }
+.pdf-add { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b9c8ad; background: #eef1e5; color: #3d6651; padding: 9px 12px; margin-top: 12px; border-radius: 3px; font-size: 11px; font-weight: 700; }
+.pdf-add:hover { background: #e4eace; }.pdf-add:disabled { opacity: .6; cursor: wait; }
+.pdf-help { margin: 10px 0 0; font-size: 10px; line-height: 1.5; color: #7c8b7d; }

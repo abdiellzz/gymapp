@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { pdfSchedule } from './schedule'
+import { clearAttachments, getAttachment, listAttachments, removeAttachment, removeSessionAttachments, saveAttachment } from './attachments'
+import type { AttachmentInfo } from './attachments'
 import type { ChecklistKey, Session, SessionKind, Incident, Ticket, Data } from './types'
 import { addDays, dateFromString, duplicateWeek, localDate, parseBackup, roomConflict, repeatableSessions, weekMonday } from './operations'
 import {
   AirVent, ArrowRight, CalendarDays, Check, CheckCircle2, ChevronDown,
   ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, Clock3, Download,
-  LayoutDashboard, Lightbulb, MapPin, Menu, MoreHorizontal,
+  LayoutDashboard, Lightbulb, MapPin, Menu, MoreHorizontal, FileText,
   Pencil, Plus, Projector, Search, Settings2, ShieldCheck, Sparkles, Trash2,
   Copy, Upload, DatabaseBackup, Ticket as TicketIcon, RotateCcw, CalendarPlus, Flag,
   UserRound, X
@@ -63,6 +65,9 @@ function App() {
   const [sourceWeek, setSourceWeek] = useState(weekMonday(localDate()))
   const [targetWeek, setTargetWeek] = useState(addDays(weekMonday(localDate()), 7))
   const backupInput = useRef<HTMLInputElement>(null)
+  const pdfInput = useRef<HTMLInputElement>(null)
+  const [pdfs, setPdfs] = useState<AttachmentInfo[]>([])
+  const [pdfBusy, setPdfBusy] = useState(false)
   const [search, setSearch] = useState('')
   const [agendaView, setAgendaView] = useState<'week' | 'all'>('week')
   const [mobileNav, setMobileNav] = useState(false)
@@ -71,6 +76,7 @@ function App() {
 
   useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) } catch { /* Storage may be disabled. */ } }, [data])
   useEffect(() => { if (!toast) return; const timeout = setTimeout(() => setToast(''), 3500); return () => clearTimeout(timeout) }, [toast])
+  useEffect(() => { if (modal !== 'prep' || !selectedId) return; let active = true; setPdfs([]); listAttachments(selectedId).then(items => { if (active) setPdfs(items) }).catch(() => { if (active) setToast('No se pudieron leer los PDF guardados en este navegador.') }); return () => { active = false } }, [modal, selectedId])
   useEffect(() => { if (!modal) return; const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setModal(null) }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [modal])
 
   const daySessions = useMemo(() => sorted(data.sessions.filter(s => s.date === selectedDate)), [data.sessions, selectedDate])
@@ -100,8 +106,35 @@ function App() {
     setData(prev => ({ ...prev, sessions: editingId ? prev.sessions.map(s => s.id === editingId ? record : s) : [...prev.sessions, record] }))
     setSelectedDate(record.date); setSelectedId(record.id); setModal(null); setToast(editingId ? 'Clase actualizada.' : 'Clase agregada a tu agenda.')
   }
-  const removeSession = (session: Session) => {
-    if (!window.confirm(`¿Eliminar la clase “${session.subject}”? También se eliminarán sus incidencias.`)) return
+  const attachPdfs = async (files: FileList | null) => {
+    if (!files || !selected || pdfBusy) return
+    const sessionId = selected.id
+    setPdfBusy(true)
+    try {
+      for (const file of Array.from(files)) await saveAttachment(sessionId, file)
+      setPdfs(await listAttachments(sessionId)); setToast('PDF guardado en este navegador.')
+    } catch (error) {
+      setPdfs(await listAttachments(sessionId).catch(() => []))
+      setToast(error instanceof Error ? error.message : 'No se pudo adjuntar el PDF. Revisa el espacio del navegador.')
+    } finally { setPdfBusy(false); if (pdfInput.current) pdfInput.current.value = '' }
+  }
+  const downloadPdf = async (id: string) => {
+    try {
+      const attachment = await getAttachment(id)
+      if (!attachment) { setToast('El PDF ya no está disponible.'); return }
+      const url = URL.createObjectURL(attachment.file)
+      const link = document.createElement('a'); link.href = url; link.download = attachment.name; link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch { setToast('No se pudo abrir el PDF.') }
+  }
+  const deletePdf = async (id: string) => {
+    if (!selected || !window.confirm('¿Eliminar este PDF de la clase?')) return
+    try { await removeAttachment(id); setPdfs(await listAttachments(selected.id)); setToast('PDF eliminado.') }
+    catch { setToast('No se pudo eliminar el PDF.') }
+  }
+  const removeSession = async (session: Session) => {
+    if (!window.confirm(`¿Eliminar la clase “${session.subject}”? También se eliminarán sus incidencias y PDFs adjuntos.`)) return
+    try { await removeSessionAttachments(session.id) } catch { setToast('No se pudo eliminar el PDF de esta clase.'); return }
     setData(prev => ({ ...prev, sessions: prev.sessions.filter(s => s.id !== session.id).map(s => s.relatedId === session.id ? { ...s, relatedId: '' } : s), incidents: prev.incidents.filter(i => i.sessionId !== session.id), tickets: prev.tickets.map(t => t.sessionId === session.id ? { ...t, sessionId: '' } : t) }))
     setSelectedId(null); setModal(null); setToast('Clase eliminada.')
   }
@@ -143,7 +176,7 @@ function App() {
     const content = JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), sessions: data.sessions, incidents: data.incidents, tickets: data.tickets }, null, 2)
     const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
     const link = document.createElement('a'); link.href = url; link.download = `aulalista-respaldo-${localDate()}.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
-    setShowSettings(false); setToast('Copia de seguridad descargada. Guárdala en un lugar seguro.')
+    setShowSettings(false); setToast('Respaldo JSON descargado. Los PDFs no están incluidos.')
   }
   const restoreBackup = async (file?: File) => {
     if (!file) return
@@ -151,15 +184,19 @@ function App() {
       if (file.size > 2_000_000) throw new Error('Archivo demasiado grande (máximo 2 MB).')
       const restored = parseBackup(JSON.parse(await file.text()))
       if (!restored) throw new Error('El archivo no es un respaldo válido de AulaLista.')
-      if (!window.confirm(`¿Reemplazar tus datos actuales por ${restored.sessions.length} actividades, ${restored.incidents.length} incidencias y ${restored.tickets.length} tickets del respaldo? Esta acción no se puede deshacer.`)) return
+      if (!window.confirm(`¿Reemplazar tus datos actuales por ${restored.sessions.length} actividades, ${restored.incidents.length} incidencias y ${restored.tickets.length} tickets del respaldo? Los PDFs adjuntos se borrarán porque no están incluidos en el respaldo JSON. Esta acción no se puede deshacer.`)) return
+      await clearAttachments()
       setData(restored); setSelectedId(null); setSelectedDate(restored.sessions[0]?.date ?? localDate()); setShowSettings(false)
       setToast('Copia de seguridad restaurada.')
     } catch (error) { setToast(error instanceof SyntaxError ? 'El archivo no contiene JSON válido.' : error instanceof Error ? error.message : 'No se pudo leer el archivo.') }
     finally { if (backupInput.current) backupInput.current.value = '' }
   }
-  const clearDemo = () => { setData({ sessions: [], incidents: [], tickets: [], demo: false }); setSelectedId(null); setToast('Lista vacía. Agrega tu primera clase.') }
-  const clearAll = () => {
-    if (!window.confirm('¿Eliminar todas las clases, eventos, incidencias y tickets guardados en este navegador? Esta acción no se puede deshacer.')) return
+  const clearDemo = async () => {
+    try { await clearAttachments() } catch { setToast('No se pudieron eliminar los PDFs.'); return }
+    setData({ sessions: [], incidents: [], tickets: [], demo: false }); setSelectedId(null); setToast('Lista vacía. Agrega tu primera clase.') }
+  const clearAll = async () => {
+    if (!window.confirm('¿Eliminar todas las clases, eventos, incidencias, tickets y PDFs guardados en este navegador? Esta acción no se puede deshacer.')) return
+    try { await clearAttachments() } catch { setToast('No se pudieron eliminar los PDFs. No se borraron tus datos.'); return }
     setData({ sessions: [], incidents: [], tickets: [], demo: false }); setSelectedId(null); setShowSettings(false); setToast('Datos eliminados.')
   }
   const openTicket = (sessionId = '') => { setEditingTicketId(null); setTicketForm({ ...emptyTicket(sessionId ? selectedDate : localDate()), sessionId }); setPage('tickets'); setModal('ticket') }
@@ -187,7 +224,7 @@ function App() {
       </nav>
       <div className="sidebar-bottom">
         <div className="tip-card"><strong>La clase empieza antes de que entre el docente.</strong><p>Un vistazo al horario. Un salón preparado. Todo en su lugar.</p><div className="tip-lines" aria-hidden="true"><span /><span /><span /></div></div>
-        <div className="settings-wrap"><button className="settings-button" onClick={() => setShowSettings(!showSettings)}><Settings2 size={18} /> Datos y ajustes <ChevronDown size={15} className={showSettings ? 'rotate' : ''} /></button>{showSettings && <div className="settings-menu"><button onClick={exportCsv}><Download size={16} /> Exportar clases CSV</button><button onClick={downloadBackup}><DatabaseBackup size={16} /> Descargar respaldo JSON</button><button onClick={() => backupInput.current?.click()}><Upload size={16} /> Restaurar respaldo JSON</button><button className="danger-text" onClick={clearAll}><Trash2 size={16} /> Borrar todos los datos</button></div>}</div>
+        <div className="settings-wrap"><button className="settings-button" onClick={() => setShowSettings(!showSettings)}><Settings2 size={18} /> Datos y ajustes <ChevronDown size={15} className={showSettings ? 'rotate' : ''} /></button>{showSettings && <div className="settings-menu"><button onClick={exportCsv}><Download size={16} /> Exportar clases CSV</button><button onClick={downloadBackup}><DatabaseBackup size={16} /> Descargar respaldo JSON (sin PDFs)</button><button onClick={() => backupInput.current?.click()}><Upload size={16} /> Restaurar respaldo JSON</button><button className="danger-text" onClick={clearAll}><Trash2 size={16} /> Borrar todos los datos</button></div>}</div>
         <input ref={backupInput} type="file" accept=".json,application/json" className="visually-hidden" aria-label="Seleccionar copia de seguridad JSON" onChange={e => void restoreBackup(e.target.files?.[0])} />
         <div className="local-note"><ShieldCheck size={16} /> Guardado en este dispositivo</div>
       </div>
@@ -223,6 +260,12 @@ function App() {
           <div className="prep-detail-label"><strong>Tareas</strong><span>{doneCount(selected)} de 4</span></div>
           <div className="checklist">{checklist.map(({ key, label, Icon }) => <button key={key} className={`check-item ${selected.checks[key] ? 'checked' : ''}`} onClick={() => toggleCheck(selected.id, key)} aria-pressed={selected.checks[key]}><span className="check-icon"><Icon size={19} /></span><span className="check-copy"><strong>{selected.kind === 'event' && key === 'welcome' ? 'Responsable recibido' : selected.kind === 'event' && key === 'pencil' ? 'Material entregado' : label}</strong></span><span className="check-box">{selected.checks[key] && <Check size={15} strokeWidth={3} />}</span></button>)}</div>
           {selected.note && <p className="prep-context"><Lightbulb size={15} /> {selected.note}</p>}
+          <div className="pdf-section"><div className="prep-detail-label"><strong>PDFs de esta clase</strong><span>{pdfs.length}</span></div>
+            <input ref={pdfInput} type="file" accept=".pdf,application/pdf" multiple className="visually-hidden" aria-label="Seleccionar PDFs para esta clase" onChange={e => void attachPdfs(e.target.files)} />
+            {pdfs.map(pdf => <div className="pdf-row" key={pdf.id}><FileText size={17} /><span title={pdf.name}>{pdf.name}<small>{(pdf.size / 1024 / 1024).toFixed(1)} MB</small></span><button type="button" onClick={() => void downloadPdf(pdf.id)} aria-label={`Descargar ${pdf.name}`}><Download size={17} /></button><button type="button" onClick={() => void deletePdf(pdf.id)} aria-label={`Eliminar ${pdf.name}`}><Trash2 size={17} /></button></div>)}
+            <button type="button" className="pdf-add" disabled={pdfBusy} onClick={() => pdfInput.current?.click()}><Plus size={16} /> {pdfBusy ? 'Guardando…' : 'Adjuntar PDF'}</button>
+            <p className="pdf-help">Solo en este navegador · Máximo 15 MB por archivo · No se incluyen en el respaldo JSON.</p>
+          </div>
           <div className="prep-detail-actions"><button onClick={() => openEdit(selected)}><Pencil size={16} /> Editar</button><button onClick={() => openIncident(selected.id)}><CircleAlert size={16} /> Incidencia</button><button onClick={() => openTicket(selected.id)}><TicketIcon size={16} /> Ticket</button>{selected.kind === 'class' && <button onClick={() => openKind('makeup', selected)}><RotateCcw size={16} /> Reponer</button>}</div>
         </div> : modal === 'session' ? <form onSubmit={saveSession} className="modal-form">
           <label>Tipo de actividad <select value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value as SessionKind, relatedId: '' })}><option value="class">Clase regular</option><option value="makeup">Reposición de clase</option><option value="event">Evento</option></select></label>
